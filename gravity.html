@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gravity Sandbox</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            cursor: crosshair;
+        }
+        canvas {
+            display: block;
+        }
+        #instructions {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255,255,255,0.6);
+            font-family: sans-serif;
+            pointer-events: none;
+            user-select: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="instructions">Click to spawn planets. Watch gravity work.</div>
+    <canvas id="sandbox"></canvas>
+
+    <script>
+        const canvas = document.getElementById('sandbox');
+        const ctx = canvas.getContext('2d');
+
+        // --- Configuration ---
+        const G = 0.5; // Gravitational Constant (higher = stronger pull)
+        let particles = [];
+        const INITIAL_PARTICLES = 5; // Start with a few random ones
+        const SPAWN_MASS = 15; // Mass of clicked particles
+
+        // Set canvas size
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Color palette for planets
+        const colors = ['#FF5733', '#33FF57', '#3357FF', '#FF33A8', '#FFFF33', '#00FFFF'];
+
+        class Particle {
+            constructor(x, y, vx, vy, mass, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.mass = mass;
+                // Radius depends on mass. Math.sqrt helps keep size realistic relative to area.
+                this.radius = Math.sqrt(this.mass) * 2; 
+                this.color = color || colors[Math.floor(Math.random() * colors.length)];
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                // Add a slight glow
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+            }
+
+            updatePosition() {
+                this.x += this.vx;
+                this.y += this.vy;
+            }
+        }
+
+        function calculateGravity() {
+            for (let i = 0; i < particles.length; i++) {
+                for (let j = i + 1; j < particles.length; j++) {
+                    let p1 = particles[i];
+                    let p2 = particles[j];
+
+                    let dx = p2.x - p1.x;
+                    let dy = p2.y - p1.y;
+                    // distance squared
+                    let dSq = dx * dx + dy * dy; 
+                    // Softening parameter to prevent infinite forces when very close
+                    dSq = Math.max(dSq, p1.radius + p2.radius); 
+                    let distance = Math.sqrt(dSq);
+
+                    // Force magnitude: F = G * m1 * m2 / r^2
+                    let force = (G * p1.mass * p2.mass) / dSq;
+
+                    // Normalized vector components
+                    let nx = dx / distance;
+                    let ny = dy / distance;
+
+                    // Apply forces (Acceleration = Force / Mass)
+                    // p1 is pulled towards p2 (+)
+                    p1.vx += (nx * force) / p1.mass;
+                    p1.vy += (ny * force) / p1.mass;
+                    
+                    // p2 is pulled towards p1 (-)
+                    p2.vx -= (nx * force) / p2.mass;
+                    p2.vy -= (ny * force) / p2.mass;
+                }
+            }
+        }
+
+        function handleCollisions() {
+            for (let i = 0; i < particles.length; i++) {
+                for (let j = i + 1; j < particles.length; j++) {
+                    let p1 = particles[i];
+                    let p2 = particles[j];
+                    
+                    let dx = p2.x - p1.x;
+                    let dy = p2.y - p1.y;
+                    let distance = Math.sqrt(dx*dx + dy*dy);
+
+                    // Check if circles overlap
+                    if (distance < p1.radius + p2.radius * 0.8) { // 0.8 factor makes merging feel smoother
+                        // --- MERGE PHYSICS ---
+                        // Conservation of momentum: (m1v1 + m2v2) = (m1+m2)v_new
+                        const newMass = p1.mass + p2.mass;
+                        const newVx = (p1.vx * p1.mass + p2.vx * p2.mass) / newMass;
+                        const newVy = (p1.vy * p1.mass + p2.vy * p2.mass) / newMass;
+                        
+                        // Center position based on mass weight
+                        const newX = (p1.x * p1.mass + p2.x * p2.mass) / newMass;
+                        const newY = (p1.y * p1.mass + p2.y * p2.mass) / newMass;
+                        
+                        // Keep the color of the heavier particle
+                        const newColor = p1.mass > p2.mass ? p1.color : p2.color;
+
+                        const mergedParticle = new Particle(newX, newY, newVx, newVy, newMass, newColor);
+                        
+                        // Remove old particles and add new one. 
+                        // Remove j first because it's the higher index, so i isn't shifted.
+                        particles.splice(j, 1);
+                        particles.splice(i, 1);
+                        particles.push(mergedParticle);
+
+                        // Reset outer loop index because array changed
+                        i--; 
+                        break; // Break inner loop
+                    }
+                }
+            }
+        }
+
+
+        function animate() {
+            // Draw semi-transparent black rectangle to create trail effect
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            // Reset shadow blur so the background rect doesn't glow
+            ctx.shadowBlur = 0;
+
+            calculateGravity();
+            handleCollisions();
+
+            particles.forEach(p => {
+                p.updatePosition();
+                p.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        // Initialize with some random particles
+        for(let i =0; i < INITIAL_PARTICLES; i++) {
+            particles.push(new Particle(
+                Math.random() * canvas.width,
+                Math.random() * canvas.height,
+                (Math.random() - 0.5) * 2, // slight random velocity
+                (Math.random() - 0.5) * 2,
+                Math.random() * 20 + 5 // random mass 5-25
+            ));
+        }
+
+        // Spawn on click
+        canvas.addEventListener('mousedown', (e) => {
+             particles.push(new Particle(
+                e.clientX,
+                e.clientY,
+                (Math.random() - 0.5) * 1, // Very slight random push on spawn
+                (Math.random() - 0.5) * 1,
+                SPAWN_MASS
+            ));
+        });
+
+        animate();
+    </script>
+</body>
+</html>
